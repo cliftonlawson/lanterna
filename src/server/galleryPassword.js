@@ -1,3 +1,6 @@
+import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+
 const PBKDF2_ITERATIONS = 210_000;
 const PBKDF2_PREFIX = 'pbkdf2-sha256';
 
@@ -22,19 +25,28 @@ async function sha256Bytes(value) {
 }
 
 async function pbkdf2Bytes(password, salt, iterations) {
+  const bytes = new TextEncoder().encode(password);
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(password),
+    bytes,
     'PBKDF2',
     false,
     ['deriveBits'],
   );
-  return new Uint8Array(await crypto.subtle.deriveBits({
-    hash: 'SHA-256',
-    iterations,
-    name: 'PBKDF2',
-    salt,
-  }, key, 256));
+  try {
+    return new Uint8Array(await crypto.subtle.deriveBits({
+      hash: 'SHA-256',
+      iterations,
+      name: 'PBKDF2',
+      salt,
+    }, key, 256));
+  } catch (error) {
+    // Hosted Pages can cap Web Crypto even when local workerd accepts the request.
+    // Keep the exact same algorithm and work factor for new and existing records.
+    const cap = 'Pbkdf2 failed: iteration counts above 100000 are not supported (requested ' + iterations + ').';
+    if (iterations <= 100_000 || error?.message !== cap) throw error;
+    return pbkdf2(sha256, bytes, salt, { c: iterations, dkLen: 32 });
+  }
 }
 
 export function normalizeGalleryPassword(password) {
